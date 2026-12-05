@@ -191,6 +191,20 @@ def transcribe(audio, model_size):
     return words
 
 
+def tidy_words(words):
+    """Strip end punctuation and glue split pieces like "full" "-time"
+    back into one caption word."""
+    out = []
+    for a, b, t in words:
+        t = re.sub(r"[.,!?;:]+$", "", t)
+        if t.startswith("-") and out:
+            pa, _, pt = out[-1]
+            out[-1] = (pa, b, pt + t)
+        elif t:
+            out.append((a, b, t))
+    return out
+
+
 def ts(t):
     t = max(t, 0)
     return f"{int(t // 3600)}:{int(t % 3600 // 60):02d}:{t % 60:05.2f}"
@@ -332,7 +346,7 @@ def main():
     else:
         words = transcribe(audio, args.model)
         json.dump(words, open(wjson, "w"))
-    words = [(a, b, re.sub(r"[.,!?;:]+$", "", t)) for a, b, t in words]
+    words = tidy_words(words)
     print(f"Transcribed {len(words)} words")
     with open(base + ".indexed.txt", "w") as f:  # for picking --drop ranges
         f.write(" ".join(f"{i}:{t}" for i, (_, _, t) in enumerate(words)) + "\n")
