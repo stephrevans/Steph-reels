@@ -17,7 +17,13 @@ Steph has made these calls. Follow them; don't push back on them.
   indieground.net). Font files are gitignored; don't commit them.
 - **Captions** below the chin, one word at a time, white, clean readable sans
   (Inter SemiBold), no outline or bold, only a faint soft shadow for legibility.
-- Fix obvious transcription spellings in captions (e.g. "reals" -> "Reels").
+- Hidden "um"s: Whisper often folds a filler into the next word (e.g. a 1 s
+  "confirmations"). Check unusually long words in the raw audio's loudness and
+  cut fillers by inserting an "um" word into `<output>.words.json` and dropping it.
+- No headline given? Pick a short one from Steph's own words in the video, then
+  tell her what you used so she can change it.
+- Fix obvious transcription spellings in captions (e.g. "reals" -> "Reels",
+  "med spot" -> "med spa").
 - Keep the original audio volume. Don't boost or normalize it (Steph found it too loud).
 - Send each finished reel as a private Artifact page with a <video controls>
   player (a ~720p preview under 15 MB) so it plays with sound in the app;
