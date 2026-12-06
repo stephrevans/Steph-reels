@@ -1,0 +1,522 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  @font-face { font-family: "Advercase"; src: url("../../fonts/Advercase-Font-Demo-Regular.otf"); }
+  html, body { margin: 0; background: #fbeef0; }
+  canvas { display: block; }
+</style>
+</head>
+<body>
+<canvas id="c" width="1080" height="1920"></canvas>
+<script src="timing.js"></script>
+<script>
+// Med spa radius reel, rebuilt on Cam's AI script:
+// hook call-out -> problem (budget spread thin) -> belief break (tox spreads
+// locally) -> reframe (circle around the spa) -> 3-step how -> recap -> CTA.
+// Every beat is timed to the voiceover (timing.js, made by voiceover.py).
+// No stats, no brands, no people: ad screens are a labeled mockup.
+const W = 1080, H = 1920;
+const T = window.TIMING, DURATION = T.duration;
+const L = n => T.lines[n];
+const P = (n, i) => T.lines[n].phrases[i];
+const ctx = document.getElementById("c").getContext("2d");
+const UI = "Inter, 'Helvetica Neue', Arial, sans-serif";
+const AD = "Advercase, Georgia, serif";
+
+const C = {
+  sky: "#fbeef0", lot: "#fff8f3", road: "#f3dfe5", park: "#d8ecd5", tree: "#8cc79a",
+  pink: "#ff3d8b", pinkDark: "#d92a72", purple: "#7c4dff", ink: "#1d1420", muted: "#7a6f7d",
+  grey: "#e6e0e2", white: "#ffffff", line: "#eee6ea",
+};
+const ROOFS = ["#b9a6f2", "#9fd3c0", "#f5cf8e", "#9cc4ef", "#c8b6e8"];
+
+let seed = 7;
+const rnd = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const ease = x => { x = clamp(x, 0, 1); return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2; };
+const outBack = x => { x = clamp(x, 0, 1); const c = 1.6; return 1 + (c + 1) * Math.pow(x - 1, 3) + c * Math.pow(x - 1, 2); };
+const seg = (t, a, b) => clamp((t - a) / (b - a), 0, 1);
+const lerp = (a, b, k) => a + (b - a) * k;
+function hex(h) { return [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)); }
+function mix(a, b, k) { const A = hex(a), B = hex(b); return "#" + A.map((v, i) => Math.round(lerp(v, B[i], k)).toString(16).padStart(2, "0")).join(""); }
+function shade(h, k) { return mix(h, k < 0 ? "#3a2a3a" : "#ffffff", Math.abs(k)); }
+
+// ---------------- City ----------------
+const R = 12, RADIUS = 5;                     // city half-size, ad circle radius (lots)
+const isRoad = v => ((v % 4) + 4) % 4 === 2;
+const lots = [];
+for (let x = -R; x <= R; x++) for (let y = -R; y <= R; y++) {
+  if (isRoad(x) || isRoad(y)) continue;
+  const park = rnd() < 0.1 && Math.hypot(x, y) > 2;
+  lots.push({ x, y, kind: park ? "park" : "house", roof: ROOFS[Math.floor(rnd() * ROOFS.length)],
+    h: 0.34 + rnd() * 0.16, lit: 1e9 });
+}
+const lot = (x, y) => lots.find(l => l.x === x && l.y === y);
+lot(0, 0).kind = "spa";
+const PATIENT = lot(3, -1), OFFICE = lot(-1, 3);
+PATIENT.kind = "house"; OFFICE.kind = "office";
+const CHAT = [lot(1, -3), lot(3, 1), lot(-3, -1)];
+CHAT.forEach(l => { l.kind = "house"; });
+// When each home "lights up" (becomes a patient), synced to the voiceover.
+PATIENT.lit = P("belief", 1)[0] - 0.9;
+OFFICE.lit = P("belief", 1)[0] + 1.0;
+CHAT.forEach((l, i) => { l.lit = P("belief", 2)[0] + 0.25 + i * 0.22; });
+const NEIGHBORS = lots.filter(l => l.kind === "house" && l.lit === 1e9 && Math.hypot(l.x - PATIENT.x, l.y - PATIENT.y) < 2.3)
+  .sort((a, b) => Math.hypot(a.x - PATIENT.x, a.y - PATIENT.y) - Math.hypot(b.x - PATIENT.x, b.y - PATIENT.y)).slice(0, 7);
+NEIGHBORS.forEach((l, i) => { l.lit = P("belief", 3)[0] + 0.15 + i * 0.16; });
+
+// Ad "pings" spread across the whole metro during the problem beat.
+const PINGS = [];
+for (let i = 0; i < 64; i++) {
+  const x = (rnd() * 2 - 1) * R, y = (rnd() * 2 - 1) * R;
+  PINGS.push({ x, y, t: L("problem").start + rnd() * 2.4, near: Math.hypot(x, y) < 3.2 });
+}
+PINGS.push({ x: 1.4, y: -1.6, t: L("problem").start + 0.8, near: true }, { x: -1.2, y: 1.8, t: L("problem").start + 1.5, near: true });
+
+// ---------------- Camera ----------------
+const TW = 120, TH = 60, ZH = 64, CY = 800;
+let cam = { x: 0, y: 0, z: 1 };
+function iso(x, y, z) {
+  const sx = (x - y) * TW / 2, sy = (x + y) * TH / 2 - z * ZH;
+  const cx = (cam.x - cam.y) * TW / 2, cy = (cam.x + cam.y) * TH / 2;
+  return [W / 2 + (sx - cx) * cam.z, CY + (sy - cy) * cam.z];
+}
+const SHOTS = () => [
+  // [time, x, y, zoom]
+  [0, 0, 0, 2.3],
+  [L("hook").end - 0.6, 0, 0, 1.25],
+  [L("problem").start + 0.4, 0, 0, 0.5],
+  [L("belief").start + 0.2, 0, 0, 0.5],
+  [P("belief", 1)[0] - 0.6, 2.2, -0.4, 1.5],
+  [P("belief", 2)[0], 1.2, 0.6, 1.0],
+  [L("belief").end, 1.2, 0.2, 0.95],
+  [L("reframe").start + 0.6, 0, 0, 0.5],
+  [P("reframe", 1)[0] + 0.6, 0, 0, 0.5],
+  [L("reframe").end + 0.3, 0, 0, 0.9],
+  [L("cta").start - 0.2, 0, 0, 0.9],
+  [L("cta").start + 0.6, 0, 0, 1.05],
+];
+let shots;
+function camAt(t) {
+  let a = shots[0], b = shots[shots.length - 1];
+  for (let i = 0; i < shots.length - 1; i++) if (t >= shots[i][0] && t <= shots[i + 1][0]) { a = shots[i]; b = shots[i + 1]; break; }
+  if (t > shots[shots.length - 1][0]) a = b;
+  const k = a === b ? 1 : ease(seg(t, a[0], b[0]));
+  // zoom in log space so it feels even
+  return { x: lerp(a[1], b[1], k), y: lerp(a[2], b[2], k), z: Math.exp(lerp(Math.log(a[3]), Math.log(b[3]), k)) };
+}
+
+// ---------------- Drawing helpers ----------------
+function poly(pts, fill) {
+  ctx.beginPath(); pts.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.closePath();
+  ctx.fillStyle = fill; ctx.fill();
+}
+function box(x0, y0, x1, y1, z0, z1, top, left, right) {
+  poly([iso(x1, y0, z0), iso(x1, y1, z0), iso(x1, y1, z1), iso(x1, y0, z1)], right);
+  poly([iso(x0, y1, z0), iso(x1, y1, z0), iso(x1, y1, z1), iso(x0, y1, z1)], left);
+  if (top) poly([iso(x0, y0, z1), iso(x1, y0, z1), iso(x1, y1, z1), iso(x0, y1, z1)], top);
+}
+function ellipse(x, y, r, opt) {
+  const [cx, cy] = iso(x, y, 0.01);
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, r * TW / 2 * 1.414 * cam.z, r * TH / 2 * 1.414 * cam.z, 0, opt.a0 || 0, opt.a1 === undefined ? Math.PI * 2 : opt.a1);
+}
+function rrect(x, y, w, h, r, fill, stroke, lw) {
+  ctx.beginPath(); ctx.roundRect(x, y, w, h, r);
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw || 2; ctx.stroke(); }
+}
+function txt(s, x, y, size, weight, color, align, font) {
+  ctx.font = `${weight} ${size}px ${font || UI}`; ctx.letterSpacing = "0px";
+  ctx.fillStyle = color; ctx.textAlign = align || "left"; ctx.textBaseline = "alphabetic"; ctx.fillText(s, x, y);
+}
+function circleCheck(x, y, r, fill) {
+  ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fillStyle = fill; ctx.fill();
+  ctx.strokeStyle = "#fff"; ctx.lineWidth = r * 0.22; ctx.lineCap = "round"; ctx.lineJoin = "round";
+  ctx.beginPath(); ctx.moveTo(x - r * 0.42, y + r * 0.02); ctx.lineTo(x - r * 0.1, y + r * 0.34); ctx.lineTo(x + r * 0.46, y - r * 0.3); ctx.stroke();
+}
+
+// ---------------- The city ----------------
+function drawCity(t, grey) {
+  ctx.fillStyle = C.sky; ctx.fillRect(0, 0, W, H);
+  const reach = (W / cam.z) / TW + 4;
+  // ground
+  poly([iso(-R - 1.5, -R - 1.5, 0), iso(R + 1.5, -R - 1.5, 0), iso(R + 1.5, R + 1.5, 0), iso(-R - 1.5, R + 1.5, 0)], C.road);
+  for (const l of lots) {
+    if (Math.abs((l.x - cam.x) - (l.y - cam.y)) > reach * 1.2 || Math.abs((l.x - cam.x) + (l.y - cam.y)) > reach * 2.4) continue;
+    const g = l.kind === "spa" ? 0 : grey(l);
+    poly([iso(l.x - 0.5, l.y - 0.5, 0), iso(l.x + 0.5, l.y - 0.5, 0), iso(l.x + 0.5, l.y + 0.5, 0), iso(l.x - 0.5, l.y + 0.5, 0)],
+      mix(l.kind === "park" ? C.park : C.lot, C.grey, g * 0.7));
+  }
+  return reach;
+}
+function drawBuildings(t, grey, reach) {
+  const order = [...lots].sort((a, b) => (a.x + a.y) - (b.x + b.y));
+  for (const l of order) {
+    if (Math.abs((l.x - cam.x) - (l.y - cam.y)) > reach * 1.2 || Math.abs((l.x - cam.x) + (l.y - cam.y)) > reach * 2.4) continue;
+    const { x, y } = l;
+    if (l.kind === "spa") { drawSpa(t, x, y); continue; }
+    const g = grey(l);
+    if (l.kind === "park") {
+      for (const [dx, dy] of [[-0.2, -0.15], [0.18, 0.1], [-0.1, 0.25]]) {
+        const [tx, ty] = iso(x + dx, y + dy, 0.28);
+        ctx.beginPath(); ctx.arc(tx, ty, 15 * cam.z, 0, Math.PI * 2); ctx.fillStyle = mix(C.tree, C.grey, g); ctx.fill();
+      }
+      continue;
+    }
+    const litK = seg(t, l.lit, l.lit + 0.35);
+    const roof = mix(mix(l.roof, C.pink, litK), C.grey, g);
+    const wall = mix("#ffffff", "#f1ecee", g), wallR = mix("#efe7ea", "#e3dcdf", g);
+    if (l.kind === "office") {
+      box(x - 0.34, y - 0.34, x + 0.34, y + 0.34, 0, 1.25, mix("#ffffff", C.pink, litK * 0.6), wall, wallR);
+      for (let r = 0; r < 4; r++) for (let c = 0; c < 2; c++) {   // windows
+        const z = 0.25 + r * 0.25, yy = y - 0.18 + c * 0.32;
+        poly([iso(x + 0.34, yy, z), iso(x + 0.34, yy + 0.18, z), iso(x + 0.34, yy + 0.18, z + 0.13), iso(x + 0.34, yy, z + 0.13)],
+          mix("#cfc3f2", C.pink, litK));
+      }
+    } else {
+      const s = 0.3;
+      box(x - s, y - s, x + s, y + s, 0, l.h, null, wall, wallR);
+      const apex = iso(x, y, l.h + 0.3);
+      poly([iso(x + s + 0.05, y - s - 0.05, l.h), iso(x + s + 0.05, y + s + 0.05, l.h), apex], roof);
+      poly([iso(x - s - 0.05, y + s + 0.05, l.h), iso(x + s + 0.05, y + s + 0.05, l.h), apex], shade(roof, -0.12));
+      // door
+      poly([iso(x - 0.05, y + s, 0), iso(x + 0.09, y + s, 0), iso(x + 0.09, y + s, 0.2), iso(x - 0.05, y + s, 0.2)], mix("#e7d6dc", C.grey, g));
+    }
+    if (litK > 0 && t < l.lit + 2.2) {   // pop ring when a home becomes a patient
+      const k = seg(t, l.lit, l.lit + 1.6);
+      ctx.save(); ctx.globalAlpha = 1 - k; ctx.strokeStyle = C.pink; ctx.lineWidth = 5 * cam.z;
+      ellipse(x, y, 0.4 + k * 0.9, {}); ctx.stroke(); ctx.restore();
+    }
+  }
+}
+function drawSpa(t, x, y) {
+  const s = 0.44;
+  // soft glow
+  const [gx, gy] = iso(x, y, 0);
+  const pulse = 0.5 + 0.5 * Math.sin(t * 3);
+  const rg = ctx.createRadialGradient(gx, gy, 0, gx, gy, 170 * cam.z);
+  rg.addColorStop(0, `rgba(255,61,139,${0.28 + 0.12 * pulse})`); rg.addColorStop(1, "rgba(255,61,139,0)");
+  ctx.fillStyle = rg; ctx.beginPath(); ctx.ellipse(gx, gy, 170 * cam.z, 95 * cam.z, 0, 0, Math.PI * 2); ctx.fill();
+  box(x - s, y - s, x + s, y + s, 0, 0.85, "#ffffff", "#fff4f8", "#f6dde7");
+  box(x - s - 0.02, y - s - 0.02, x + s + 0.02, y + s + 0.02, 0.85, 0.95, C.pink, C.pinkDark, "#c21f63");
+  // awnings
+  box(x - s, y + s, x + s, y + s + 0.1, 0.42, 0.5, C.pink, C.pinkDark, "#c21f63");
+  box(x + s, y - s, x + s + 0.1, y + s, 0.42, 0.5, C.pink, C.pinkDark, "#c21f63");
+  // windows
+  poly([iso(x - 0.3, y + s, 0.05), iso(x + 0.3, y + s, 0.05), iso(x + 0.3, y + s, 0.38), iso(x - 0.3, y + s, 0.38)], "#ffd3e4");
+  poly([iso(x + s, y - 0.3, 0.05), iso(x + s, y + 0.3, 0.05), iso(x + s, y + 0.3, 0.38), iso(x + s, y - 0.3, 0.38)], "#ffc2d9");
+  // sign
+  const [sx, sy] = iso(x, y + s + 0.02, 0.6);
+  ctx.save(); ctx.translate(sx, sy); ctx.transform(1, 0.5, 0, 1, 0, 0);
+  txt("MED SPA", 0, 0, Math.round(19 * cam.z), 800, C.pink, "center"); ctx.restore();
+}
+// A map pin over the spa that stays readable when zoomed far out.
+function drawPin(alpha) {
+  if (alpha <= 0) return;
+  const [x, y] = iso(0, 0, 1.0);
+  ctx.save(); ctx.globalAlpha = alpha; ctx.translate(x, y - 60);
+  ctx.shadowColor = "rgba(120,20,60,0.25)"; ctx.shadowBlur = 16; ctx.shadowOffsetY = 6;
+  ctx.beginPath(); ctx.arc(0, 0, 34, Math.PI * 0.82, Math.PI * 2.18); ctx.lineTo(0, 58); ctx.closePath();
+  ctx.fillStyle = C.pink; ctx.fill(); ctx.shadowColor = "transparent";
+  ctx.beginPath(); ctx.arc(0, 0, 13, 0, Math.PI * 2); ctx.fillStyle = "#fff"; ctx.fill();
+  rrect(-92, -100, 184, 50, 25, "#fff");
+  txt("your spa", 0, -66, 28, 700, C.ink, "center");
+  ctx.restore();
+}
+function badge(x, y, kind, k) {   // white icon bubble above a building
+  if (k <= 0) return;
+  const s = outBack(k);
+  ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
+  ctx.shadowColor = "rgba(80,20,50,0.2)"; ctx.shadowBlur = 18; ctx.shadowOffsetY = 6;
+  ctx.beginPath(); ctx.arc(0, 0, 46, 0, Math.PI * 2); ctx.fillStyle = "#fff"; ctx.fill();
+  ctx.beginPath(); ctx.moveTo(-12, 40); ctx.lineTo(0, 60); ctx.lineTo(12, 40); ctx.fill();
+  ctx.shadowColor = "transparent";
+  ctx.fillStyle = C.pink; ctx.strokeStyle = C.pink; ctx.lineWidth = 5; ctx.lineJoin = "round";
+  if (kind === "star") {
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4 - Math.PI / 2, r = i % 2 ? 9 : 24; ctx[i ? "lineTo" : "moveTo"](Math.cos(a) * r, Math.sin(a) * r); }
+    ctx.closePath(); ctx.fill();
+  } else if (kind === "work") {
+    rrect(-22, -12, 44, 30, 6, C.pink); rrect(-9, -21, 18, 12, 4, null, C.pink, 5);
+  } else if (kind === "chat") {
+    rrect(-24, -20, 48, 34, 12, C.pink);
+    ctx.beginPath(); ctx.moveTo(-12, 12); ctx.lineTo(-18, 24); ctx.lineTo(-2, 13); ctx.fill();
+    ctx.fillStyle = "#fff"; for (let i = -1; i <= 1; i++) { ctx.beginPath(); ctx.arc(i * 12, -3, 4, 0, Math.PI * 2); ctx.fill(); }
+  } else if (kind === "home") {
+    ctx.beginPath(); ctx.moveTo(-22, -2); ctx.lineTo(0, -22); ctx.lineTo(22, -2); ctx.lineTo(16, -2); ctx.lineTo(16, 20);
+    ctx.lineTo(-16, 20); ctx.lineTo(-16, -2); ctx.closePath(); ctx.fill();
+  }
+  ctx.restore();
+}
+function arc(a, b, k, alpha) {   // dashed curve between two lots
+  if (k <= 0) return;
+  const [x0, y0] = iso(a.x, a.y, 0.9), [x1, y1] = iso(b.x, b.y, 0.9);
+  const mx = (x0 + x1) / 2, my = Math.min(y0, y1) - 110 * cam.z;
+  ctx.save(); ctx.globalAlpha = alpha; ctx.strokeStyle = C.pink; ctx.lineWidth = 6 * cam.z; ctx.setLineDash([14 * cam.z, 12 * cam.z]);
+  ctx.beginPath(); const n = 30;
+  for (let i = 0; i <= n * k; i++) { const u = i / n; const px = (1 - u) * (1 - u) * x0 + 2 * u * (1 - u) * mx + u * u * x1;
+    const py = (1 - u) * (1 - u) * y0 + 2 * u * (1 - u) * my + u * u * y1; i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); }
+  ctx.stroke(); ctx.restore();
+}
+
+// ---------------- Overlays ----------------
+function headline(t) {   // hook sticker, pinned at the top the whole reel
+  const k = outBack(seg(t, 0.15, 0.5));
+  ctx.save(); ctx.translate(W / 2, 330); ctx.rotate(-0.03); ctx.scale(k, k);
+  ctx.shadowColor = "rgba(120,20,60,0.25)"; ctx.shadowBlur = 24; ctx.shadowOffsetY = 8;
+  rrect(-430, -105, 860, 200, 26, C.pink); ctx.shadowColor = "transparent";
+  txt("stop advertising to", 0, -18, 78, 400, "#fff", "center", AD);
+  txt("your whole city", 0, 62, 78, 400, "#fff", "center", AD);
+  ctx.restore();
+}
+// Beat text (Advercase) above Instagram's bottom UI.
+function beats() {
+  const b = [];
+  const at = (a, e, s) => b.push([a, e, s]);
+  at(L("hook").start, L("problem").start - 0.1, "med spa owners,");
+  at(L("problem").start, P("problem", 1)[0], "your budget, spread thin");
+  at(P("problem", 1)[0], L("belief").start - 0.1, "most will never drive over");
+  at(P("belief", 1)[0] - 0.9, P("belief", 1)[0] + 0.9, "one patient");
+  at(P("belief", 1)[0] + 0.9, P("belief", 2)[0], "her coworker");
+  at(P("belief", 2)[0], P("belief", 3)[0], "her group chat");
+  at(P("belief", 3)[0], L("reframe").start - 0.1, "her neighbors");
+  at(L("reframe").start, L("step1").start - 0.1, "around your spa, not the whole city");
+  at(L("step1").start, L("step2").start - 0.1, "1. duplicate your best ad");
+  at(L("step2").start, L("step3").start - 0.1, "2. change only the location");
+  at(L("step3").start, L("recap").start - 0.1, "3. set a 1 mile radius");
+  at(P("recap", 1)[0], L("cta").start - 0.1, "judge it on booked consults");
+  return b;
+}
+let BEATS;
+function beatText(t) {
+  for (const [a, e, s] of BEATS) {
+    if (t < a || t > e) continue;
+    const k = outBack(seg(t, a, a + 0.3)) * (1 - seg(t, e - 0.12, e));
+    ctx.save(); ctx.translate(W / 2, 1290); ctx.rotate(-0.02); ctx.scale(k, k);
+    ctx.font = `400 66px ${AD}`; ctx.letterSpacing = "0px";
+    const w = Math.min(ctx.measureText(s).width + 80, 1000);
+    ctx.shadowColor = "rgba(80,20,50,0.18)"; ctx.shadowBlur = 20; ctx.shadowOffsetY = 6;
+    rrect(-w / 2, -62, w, 112, 22, "#fff"); ctx.shadowColor = "transparent";
+    if (ctx.measureText(s).width > 920) { const f = 920 / ctx.measureText(s).width; ctx.scale(f, f); }
+    txt(s, 0, 18, 66, 400, C.ink, "center", AD);
+    ctx.restore();
+  }
+}
+function cursor(x, y, down) {
+  ctx.save(); ctx.translate(x, y); ctx.scale(down ? 0.9 : 1, down ? 0.9 : 1);
+  ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, 46); ctx.lineTo(12, 35); ctx.lineTo(21, 54); ctx.lineTo(29, 50); ctx.lineTo(20, 32); ctx.lineTo(36, 32); ctx.closePath();
+  ctx.fillStyle = C.ink; ctx.fill(); ctx.strokeStyle = "#fff"; ctx.lineWidth = 4; ctx.stroke(); ctx.restore();
+}
+const lerp2 = (a, b, k) => [lerp(a[0], b[0], k), lerp(a[1], b[1], k)];
+function clickRing(x, y, t, at) {
+  const k = seg(t, at, at + 0.45); if (k <= 0 || k >= 1) return;
+  ctx.save(); ctx.globalAlpha = 1 - k; ctx.strokeStyle = C.purple; ctx.lineWidth = 4;
+  ctx.beginPath(); ctx.arc(x, y, 10 + k * 40, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
+}
+const CLICKS = [];
+function panel(t) {
+  const a = L("step1").start - 0.35, e = L("recap").start + 0.1;
+  const k = ease(seg(t, a, a + 0.45)) * (1 - ease(seg(t, e - 0.4, e)));
+  if (k <= 0) return;
+  const X = 90, Wd = 900, Y = 500 + (1 - k) * 1300, Hh = 660;
+  ctx.save();
+  ctx.fillStyle = `rgba(251,238,240,${0.55 * k})`; ctx.fillRect(0, 0, W, H);
+  ctx.shadowColor = "rgba(80,20,50,0.22)"; ctx.shadowBlur = 40; ctx.shadowOffsetY = 14;
+  rrect(X, Y, Wd, Hh, 34, "#fff"); ctx.shadowColor = "transparent";
+  // header
+  const step = t < L("step2").start ? 1 : t < L("step3").start ? 2 : 3;
+  ctx.beginPath(); ctx.arc(X + 70, Y + 72, 34, 0, Math.PI * 2); ctx.fillStyle = C.pink; ctx.fill();
+  txt(String(step), X + 70, Y + 88, 44, 800, "#fff", "center");
+  txt(["Duplicate your best ad", "Change only the location", "Set a 1 mile radius"][step - 1], X + 124, Y + 86, 40, 700, C.ink);
+  txt("mockup", X + Wd - 32, Y + 54, 20, 500, "#b9afb6", "right");
+  ctx.fillStyle = C.line; ctx.fillRect(X + 32, Y + 136, Wd - 64, 2);
+  const iy = Y + 170;
+  if (step === 1) step1(t, X, iy, Wd);
+  else if (step === 2) step2(t, X, iy, Wd);
+  else step3(t, X, iy, Wd);
+  ctx.restore();
+}
+function row(x, y, w, title, sub, hl) {
+  rrect(x, y, w, 120, 20, hl ? "#fff3f8" : "#faf7f8", hl ? C.pink : null, 3);
+  rrect(x + 24, y + 22, 76, 76, 14, hl ? "#ffd3e4" : "#ece6f6");
+  txt(title, x + 124, y + 56, 34, 700, C.ink);
+  txt(sub, x + 124, y + 96, 26, 500, C.muted);
+}
+function step1(t, X, Y, Wd) {
+  const s = L("step1").start, click = s + 1.3;
+  row(X + 40, Y, Wd - 80, "New patient tox", "your best performing ad", true);
+  // duplicate button
+  const bx = X + Wd - 270, by = Y + 34;
+  const pressed = t > click && t < click + 0.2;
+  rrect(bx, by, 190, 54, 27, pressed ? C.pinkDark : C.ink);
+  txt("Duplicate", bx + 95, by + 37, 26, 700, "#fff", "center");
+  const k = ease(seg(t, click + 0.15, click + 0.6));
+  if (k > 0) { ctx.save(); ctx.globalAlpha = k; ctx.translate(0, (1 - k) * -40);
+    row(X + 40, Y + 150, Wd - 80, "New patient tox (copy)", "ready to edit", false); ctx.restore(); }
+  if (k > 0.6) { circleCheck(X + Wd - 90, Y + 210, 24, "#22b573"); }
+  const p = lerp2([X + 300, Y + 420], [bx + 120, by + 30], ease(seg(t, s, click - 0.1)));
+  clickRing(bx + 95, by + 27, t, click);
+  cursor(p[0], p[1], pressed);
+}
+function step2(t, X, Y, Wd) {
+  const s = L("step2").start, click = s + 0.55;
+  const items = [["Creative", "same"], ["Offer", "same"], ["Budget", "same"]];
+  // location row (the only thing that changes)
+  const changed = t > click + 0.1;
+  rrect(X + 40, Y, Wd - 80, 110, 20, "#fff3f8", C.pink, 3);
+  txt("Location", X + 72, Y + 46, 26, 600, C.muted);
+  txt(changed ? "Your spa's address" : "Whole metro", X + 72, Y + 88, 34, 700, changed ? C.pink : C.ink);
+  if (changed) txt("changed", X + Wd - 72, Y + 70, 26, 700, C.pink, "right");
+  items.forEach(([a, b], i) => {
+    const y = Y + 140 + i * 92;
+    rrect(X + 40, y, Wd - 80, 76, 18, "#faf7f8");
+    txt(a, X + 72, y + 48, 30, 600, C.ink);
+    const k = seg(t, s + 0.9 + i * 0.18, s + 1.1 + i * 0.18);
+    if (k > 0) { circleCheck(X + Wd - 190, y + 38, 18 * outBack(k), "#22b573"); txt(b, X + Wd - 72, y + 48, 28, 600, C.muted, "right"); }
+  });
+  const p = lerp2([X + 450, Y + 330], [X + 400, Y + 80], ease(seg(t, s - 0.1, click - 0.05)));
+  clickRing(X + 400, Y + 75, t, click);
+  cursor(p[0], p[1], t > click && t < click + 0.2);
+}
+function step3(t, X, Y, Wd) {
+  const s = L("step3").start, a = s + 0.4, e = P("step3", 0)[1];
+  const k = ease(seg(t, a, e));
+  const miles = Math.round(lerp(25, 1, k));
+  // mini map
+  const mx = X + 40, my = Y, mw = Wd - 80, mh = 250;
+  ctx.save(); ctx.beginPath(); ctx.roundRect(mx, my, mw, mh, 20); ctx.clip();
+  ctx.fillStyle = "#fbf3f5"; ctx.fillRect(mx, my, mw, mh);
+  ctx.strokeStyle = "#f0dde4"; ctx.lineWidth = 8;
+  for (let i = 0; i < 12; i++) { ctx.beginPath(); ctx.moveTo(mx + i * 80, my); ctx.lineTo(mx + i * 80 - 40, my + mh); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(mx, my + i * 60); ctx.lineTo(mx + mw, my + i * 60 + 10); ctx.stroke(); }
+  const cx = mx + mw / 2, cy = my + mh / 2, r = lerp(520, 70, k);
+  ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fillStyle = "rgba(255,61,139,0.16)"; ctx.fill();
+  ctx.strokeStyle = C.pink; ctx.lineWidth = 5; ctx.stroke();
+  ctx.beginPath(); ctx.arc(cx, cy, 14, 0, Math.PI * 2); ctx.fillStyle = C.pink; ctx.fill();
+  ctx.restore();
+  // slider
+  const sy = Y + 300;
+  txt("Radius", X + 40, sy + 30, 28, 600, C.muted);
+  txt(`${miles} mi`, X + Wd - 40, sy + 32, 40, 800, C.ink, "right");
+  const tx0 = X + 40, tx1 = X + Wd - 40, ty = sy + 82;
+  rrect(tx0, ty - 6, tx1 - tx0, 12, 6, "#efe6ea");
+  const hx = lerp(tx0 + (tx1 - tx0) * 0.85, tx0 + 8, k);
+  rrect(tx0, ty - 6, hx - tx0, 12, 6, C.pink);
+  ctx.beginPath(); ctx.arc(hx, ty, 22, 0, Math.PI * 2); ctx.fillStyle = "#fff"; ctx.fill(); ctx.strokeStyle = C.pink; ctx.lineWidth = 5; ctx.stroke();
+  // budget stays the same
+  const bk = seg(t, P("step3", 1)[0], P("step3", 1)[0] + 0.3);
+  if (bk > 0) { ctx.save(); ctx.globalAlpha = bk;
+    rrect(X + 40, sy + 140, Wd - 80, 76, 18, "#faf7f8");
+    txt("Budget", X + 72, sy + 188, 30, 600, C.ink); circleCheck(X + Wd - 190, sy + 178, 18, "#22b573");
+    txt("same", X + Wd - 72, sy + 188, 28, 600, C.muted, "right"); ctx.restore(); }
+  if (k >= 1) { const ck = seg(t, e, e + 0.3); ctx.save(); ctx.globalAlpha = ck;
+    rrect(tx0, ty + 40, 330, 46, 23, "#fff3f8"); txt("1 mile is the minimum", tx0 + 165, ty + 71, 22, 600, C.pink, "center"); ctx.restore(); }
+  const p = [hx + 8, ty + 6];
+  if (t < a) cursor(lerp(X + 500, p[0], ease(seg(t, s - 0.1, a))), lerp(Y + 560, p[1], ease(seg(t, s - 0.1, a))), false);
+  else cursor(p[0], p[1], t < e);
+}
+function recap(t) {
+  const a = L("recap").start + 0.1, e = L("cta").start - 0.1;
+  const k = outBack(seg(t, a, a + 0.4)) * (1 - seg(t, e - 0.2, e));
+  if (k <= 0) return;
+  ctx.save(); ctx.translate(W / 2, 760); ctx.scale(k, k);
+  ctx.shadowColor = "rgba(80,20,50,0.2)"; ctx.shadowBlur = 30; ctx.shadowOffsetY = 10;
+  rrect(-330, -180, 660, 330, 30, "#fff"); ctx.shadowColor = "transparent";
+  ["same ad", "same budget", "closer audience"].forEach((s, i) => {
+    const kk = seg(t, a + 0.2 + i * 0.45, a + 0.45 + i * 0.45);
+    ctx.save(); ctx.globalAlpha = kk;
+    circleCheck(-240, -92 + i * 100, 28 * outBack(kk), i === 2 ? C.pink : "#22b573");
+    txt(s, -186, -72 + i * 100, 60, 400, C.ink, "left", AD); ctx.restore();
+  });
+  ctx.restore();
+}
+function ctaCard(t) {
+  const a = L("cta").start, k = outBack(seg(t, a, a + 0.45));
+  if (k <= 0) return;
+  ctx.save(); ctx.translate(W / 2, 1180); ctx.rotate(-0.025); ctx.scale(k, k);
+  ctx.shadowColor = "rgba(120,20,60,0.3)"; ctx.shadowBlur = 30; ctx.shadowOffsetY = 10;
+  rrect(-420, -150, 840, 300, 34, "#fff"); ctx.shadowColor = "transparent";
+  txt("comment", 0, -62, 60, 400, C.ink, "center", AD);
+  txt("RADIUS", 0, 62, 150, 900, C.pink, "center");
+  txt("and I'll send you the setup", 0, 118, 32, 600, C.muted, "center");
+  ctx.restore();
+}
+
+// ---------------- Frame ----------------
+function render(t) {
+  cam = camAt(t);
+  const rf = L("reframe");
+  const circleK = ease(seg(t, rf.start + 0.5, rf.start + 1.6));          // circle draws
+  const greyK = ease(seg(t, rf.start + 1.4, P("reframe", 1)[0] + 0.4));    // outside goes grey
+  const grey = l => Math.hypot(l.x, l.y) > RADIUS + 0.2 ? greyK : 0;
+  const reach = drawCity(t, grey);
+
+  // the ad circle (ground level)
+  if (circleK > 0) {
+    ctx.save(); ctx.fillStyle = `rgba(255,61,139,${0.1 * circleK})`; ellipse(0, 0, RADIUS, {}); ctx.fill();
+    ctx.strokeStyle = C.pink; ctx.lineWidth = Math.max(5, 7 * cam.z); ctx.setLineDash([22, 14]);
+    ellipse(0, 0, RADIUS, { a0: -Math.PI / 2, a1: -Math.PI / 2 + Math.PI * 2 * circleK }); ctx.stroke(); ctx.restore();
+  }
+  // problem: ad pings across the metro; the far ones never turn into visits
+  const pr = L("problem"), fade = P("problem", 1)[0] + 0.2;
+  if (t > pr.start && t < L("belief").start + 0.6) {
+    const out = 1 - seg(t, L("belief").start - 0.2, L("belief").start + 0.6);
+    for (const p of PINGS) {
+      const k = seg(t, p.t, p.t + 0.35); if (k <= 0) continue;
+      const far = p.near ? 0 : seg(t, fade + Math.hypot(p.x, p.y) * 0.04, fade + 0.5 + Math.hypot(p.x, p.y) * 0.04);
+      const [x, y] = iso(p.x, p.y, 0.6);
+      ctx.save(); ctx.globalAlpha = out * (1 - far * 0.75);
+      ctx.beginPath(); ctx.arc(x, y, 13 * outBack(k) * (1 - far * 0.3), 0, Math.PI * 2);
+      ctx.fillStyle = far > 0.5 ? "#b8aeb3" : C.pink; ctx.fill();
+      const rk = seg(t, p.t, p.t + 0.9);
+      if (rk < 1) { ctx.globalAlpha *= 1 - rk; ctx.strokeStyle = C.pink; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(x, y, 13 + rk * 30, 0, Math.PI * 2); ctx.stroke(); }
+      ctx.restore();
+    }
+  }
+  drawBuildings(t, grey, reach);
+
+  // belief: one patient -> coworker -> group chat -> neighbors
+  const bl = L("belief"), blOut = 1 - seg(t, rf.start + 0.2, rf.start + 0.8);
+  if (t > bl.start && blOut > 0) {
+    ctx.save(); ctx.globalAlpha = blOut;
+    arc(PATIENT, OFFICE, ease(seg(t, OFFICE.lit - 0.7, OFFICE.lit)), 1);
+    CHAT.forEach(l => arc(PATIENT, l, ease(seg(t, l.lit - 0.5, l.lit)), 0.9));
+    const [px, py] = iso(PATIENT.x, PATIENT.y, 1.15);
+    badge(px, py - 50 * cam.z, "star", seg(t, PATIENT.lit, PATIENT.lit + 0.4));
+    const [ox, oy] = iso(OFFICE.x, OFFICE.y, 1.6);
+    badge(ox, oy - 40 * cam.z, "work", seg(t, OFFICE.lit, OFFICE.lit + 0.4));
+    const cb = seg(t, P("belief", 2)[0], P("belief", 2)[0] + 0.4);
+    if (cb > 0) badge(px + 110 * cam.z, py - 60 * cam.z, "chat", cb);
+    ctx.restore();
+  }
+  // pin over the spa when zoomed out
+  drawPin(seg(1.0 - cam.z, 0, 0.25));
+
+  panel(t);
+  headline(t);
+  recap(t);
+  beatText(t);
+  ctaCard(t);
+}
+
+shots = SHOTS();
+BEATS = beats();
+window.render = render;
+window.DURATION = DURATION;
+// Sound cues for soundtrack.py, all derived from the same timing.
+window.EVENTS = {
+  duration: DURATION,
+  pops: [0.2, ...PINGS.filter((p, i) => i % 4 === 0).map(p => p.t), PATIENT.lit, OFFICE.lit, ...CHAT.map(l => l.lit), ...NEIGHBORS.map(l => l.lit)],
+  clicks: [L("step1").start + 1.3, L("step2").start + 0.55, L("step3").start + 0.4],
+  ticks: [],
+  chimes: [L("reframe").start + 1.6, L("cta").start],
+  whooshes: [[L("hook").end - 1.0, 1.4], [L("problem").start - 0.2, 1.0], [P("belief", 1)[0] - 1.4, 1.2], [L("reframe").start, 1.0], [L("step1").start - 0.5, 0.8]],
+};
+Promise.all([document.fonts.load("66px Advercase"), document.fonts.load(`800 40px Inter`)])
+  .then(() => { window.ready = true; render(0); });
+</script>
+</body>
+</html>
