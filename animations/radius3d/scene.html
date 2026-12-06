@@ -1,0 +1,420 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  @font-face { font-family: "Advercase"; src: url("../../fonts/Advercase-Font-Demo-Regular.otf"); }
+  html, body { margin: 0; background: #cfe7d8; }
+  canvas { display: block; }
+</style>
+</head>
+<body>
+<canvas id="c" width="1080" height="1920"></canvas>
+<script>
+// Animated reel: one tox patient sells the next -> run your best ad in a 1-mile radius.
+// Structure follows the reference: visual hook -> evidence -> zoom into one
+// example -> show the action (UI demo) -> comment CTA.
+// All numbers are placeholders or labeled sample data.
+const W = 1080, H = 1920, DURATION = 38;
+const ctx = document.getElementById("c").getContext("2d");
+const UI_FONT = "Inter, 'Helvetica Neue', Arial, sans-serif";
+
+const C = {
+  sky: "#cfe7d8", grass: "#a9d8a0", grass2: "#9fd197", road: "#e9e6ef", roadLine: "#ffffff",
+  pink: "#ff3d9a", purple: "#8b5cf6", purpleGlow: "139,92,246", ink: "#16131d",
+  card: "#17151f", cardText: "#ffffff", ui: "#ffffff", uiBg: "#f6f4fb", uiLine: "#e7e3f0",
+  uiMuted: "#6f6a7d", green: "#16a34a",
+};
+const HOUSE_COLORS = [["#fff4e6", "#f3dcc0", "#e57a5a"], ["#eaf3ff", "#cfe0f6", "#5b7bd5"],
+  ["#fff0f5", "#f4d3e0", "#c75b8a"], ["#f2fff0", "#d3ecd0", "#4f9a6b"], ["#fffbe8", "#f1e5b8", "#d39b3b"]];
+
+let seed = 11;
+function rnd() { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; }
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const ease = x => { x = clamp(x, 0, 1); return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2; };
+const outBack = x => { x = clamp(x, 0, 1); const c = 1.7; return 1 + (c + 1) * Math.pow(x - 1, 3) + c * Math.pow(x - 1, 2); };
+const seg = (t, a, b) => clamp((t - a) / (b - a), 0, 1);
+const lerp = (a, b, k) => a + (b - a) * k;
+
+// ---------- Neighborhood (isometric) ----------
+const N = 9;                       // lots from -N..N
+const isRoad = v => ((v % 4) + 4) % 4 === 2;
+const lots = [];
+for (let x = -N; x <= N; x++) for (let y = -N; y <= N; y++) {
+  if (isRoad(x) || isRoad(y)) continue;
+  const lot = { x, y, kind: "house", col: HOUSE_COLORS[Math.floor(rnd() * HOUSE_COLORS.length)],
+    h: 0.38 + rnd() * 0.2, tree: rnd() < 0.35, ring: null };
+  if (x === 0 && y === 0) lot.kind = "spa";
+  lots.push(lot);
+}
+const SARAH = lots.find(l => l.x === 3 && l.y === -3);
+// Purple rings: inquiries from nearby homes, closer first.
+const ringLots = lots.filter(l => l.kind === "house" && Math.hypot(l.x, l.y) < 6.5 && rnd() < 0.42);
+ringLots.forEach(l => { l.ring = 6.6 + Math.hypot(l.x, l.y) * 0.55 + rnd() * 0.5; });
+if (!ringLots.includes(SARAH)) { SARAH.ring = 7.4; ringLots.push(SARAH); }
+
+const TW = 120, TH = 60, ZH = 64;
+let cam = { x: 0, y: 0, z: 1 };
+function iso(x, y, z) {
+  const sx = (x - y) * TW / 2, sy = (x + y) * TH / 2 - z * ZH;
+  return [W / 2 + (sx - cam.x) * cam.z, H * 0.42 + (sy - cam.y) * cam.z];
+}
+function poly(pts, fill) {
+  ctx.beginPath(); pts.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.closePath();
+  ctx.fillStyle = fill; ctx.fill();
+}
+function box(x0, y0, x1, y1, z0, z1, top, left, right) {
+  poly([iso(x1, y0, z0), iso(x1, y1, z0), iso(x1, y1, z1), iso(x1, y0, z1)], right);
+  poly([iso(x0, y1, z0), iso(x1, y1, z0), iso(x1, y1, z1), iso(x0, y1, z1)], left);
+  if (top) poly([iso(x0, y0, z1), iso(x1, y0, z1), iso(x1, y1, z1), iso(x0, y1, z1)], top);
+}
+function groundEllipse(x, y, r, stroke, width, alpha) {
+  const [cx, cy] = iso(x, y, 0.01);
+  ctx.save(); ctx.globalAlpha = alpha; ctx.strokeStyle = stroke; ctx.lineWidth = width;
+  ctx.beginPath(); ctx.ellipse(cx, cy, r * TW / 2 * cam.z * 1.41, r * TH / 2 * cam.z * 1.41, 0, 0, Math.PI * 2);
+  ctx.stroke(); ctx.restore();
+}
+
+function drawNeighborhood(t, opts) {
+  ctx.fillStyle = C.grass; ctx.fillRect(0, 0, W, H);
+  // ground tiles
+  for (let x = -N - 2; x <= N + 2; x++) for (let y = -N - 2; y <= N + 2; y++) {
+    const road = isRoad(x) || isRoad(y);
+    const fill = road ? C.road : ((x + y) % 2 ? C.grass : C.grass2);
+    poly([iso(x - 0.5, y - 0.5, 0), iso(x + 0.5, y - 0.5, 0), iso(x + 0.5, y + 0.5, 0), iso(x - 0.5, y + 0.5, 0)], fill);
+  }
+  // rings under houses
+  for (const l of ringLots) {
+    const k = seg(t, l.ring, l.ring + 0.6);
+    if (k <= 0 || !opts.rings) continue;
+    const pulse = (t - l.ring) % 1.6 / 1.6;
+    groundEllipse(l.x, l.y, 0.55 * outBack(k), C.purple, 6 * cam.z, 0.95);
+    groundEllipse(l.x, l.y, 0.55 + pulse * 0.6, C.purple, 3 * cam.z, 0.6 * (1 - pulse));
+  }
+  if (opts.sarah) {
+    const pulse = (t % 1.2) / 1.2;
+    groundEllipse(SARAH.x, SARAH.y, 0.6, C.pink, 8 * cam.z, 1);
+    groundEllipse(SARAH.x, SARAH.y, 0.6 + pulse * 0.8, C.pink, 4 * cam.z, 1 - pulse);
+  }
+  // buildings, back to front
+  const order = [...lots].sort((a, b) => (a.x + a.y) - (b.x + b.y));
+  for (const l of order) {
+    const { x, y } = l;
+    if (l.kind === "spa") {
+      box(x - 0.42, y - 0.42, x + 0.42, y + 0.42, 0, 0.75, "#ffffff", "#f3eef6", "#e6dfeb");
+      // hot-pink awning on both street faces
+      box(x - 0.42, y + 0.42, x + 0.42, y + 0.5, 0.42, 0.5, C.pink, "#e02a85", "#c71f73");
+      box(x + 0.42, y - 0.42, x + 0.5, y + 0.42, 0.42, 0.5, C.pink, "#e02a85", "#c71f73");
+      const [sx, sy] = iso(x + 0.05, y + 0.42, 0.62);
+      ctx.save(); ctx.fillStyle = C.pink; ctx.font = `700 ${Math.round(22 * cam.z)}px ${UI_FONT}`;
+      ctx.textAlign = "center"; ctx.fillText("MED SPA", sx - 20 * cam.z, sy); ctx.restore();
+      continue;
+    }
+    const [c0, c1, roof] = l.col;
+    const s = 0.3;
+    box(x - s, y - s, x + s, y + s, 0, l.h, null, c0, c1);
+    const apex = iso(x, y, l.h + 0.32);
+    poly([iso(x + s + 0.04, y - s - 0.04, l.h), iso(x + s + 0.04, y + s + 0.04, l.h), apex], roof);
+    poly([iso(x - s - 0.04, y + s + 0.04, l.h), iso(x + s + 0.04, y + s + 0.04, l.h), apex], shade(roof, -18));
+    if (l.tree) {
+      const [tx, ty] = iso(x - 0.38, y + 0.38, 0.32);
+      ctx.fillStyle = "#3f9a5a"; ctx.beginPath(); ctx.arc(tx, ty, 16 * cam.z, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "#57b673"; ctx.beginPath(); ctx.arc(tx - 4 * cam.z, ty - 5 * cam.z, 10 * cam.z, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+}
+function shade(hex, amt) {
+  const n = parseInt(hex.slice(1), 16);
+  const f = v => clamp(v + amt, 0, 255);
+  return `rgb(${f(n >> 16)},${f((n >> 8) & 255)},${f(n & 255)})`;
+}
+
+// ---------- Heatmap (sample data) ----------
+const SPOTS = [[0.50, 0.46, 1.0, "312"], [0.30, 0.30, 0.7, "148"], [0.72, 0.56, 0.8, "207"],
+  [0.38, 0.70, 0.55, "96"], [0.66, 0.28, 0.5, "71"], [0.22, 0.55, 0.45, "54"]];
+function drawHeatmap(t, zoomK) {
+  ctx.fillStyle = "#14121b"; ctx.fillRect(0, 0, W, H);
+  const z = 1 + zoomK * 7, fx = SPOTS[0][0] * W, fy = SPOTS[0][1] * H;
+  ctx.save();
+  ctx.translate(fx, fy); ctx.scale(z, z); ctx.translate(-fx, -fy);
+  // region shape
+  ctx.fillStyle = "#211e2b"; ctx.beginPath();
+  const pts = [[0.12, 0.2], [0.42, 0.14], [0.78, 0.18], [0.9, 0.42], [0.84, 0.74], [0.56, 0.86], [0.24, 0.82], [0.1, 0.55]];
+  pts.forEach(([x, y], i) => i ? ctx.lineTo(x * W, y * H) : ctx.moveTo(x * W, y * H)); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = "#2f2b3c"; ctx.lineWidth = 2 / z;
+  for (let i = 1; i < 12; i++) { ctx.beginPath(); ctx.moveTo(0, i * H / 12); ctx.lineTo(W, i * H / 12); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(i * W / 12, 0); ctx.lineTo(i * W / 12, H); ctx.stroke(); }
+  for (const [x, y, s, label] of SPOTS) {
+    const k = outBack(seg(t, 13.2 + (1 - s) * 1.2, 13.9 + (1 - s) * 1.2));
+    const r = 210 * s * k;
+    const g = ctx.createRadialGradient(x * W, y * H, 0, x * W, y * H, Math.max(1, r));
+    g.addColorStop(0, "rgba(255,61,154,0.95)"); g.addColorStop(0.45, "rgba(139,92,246,0.6)"); g.addColorStop(1, "rgba(139,92,246,0)");
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x * W, y * H, Math.max(1, r), 0, Math.PI * 2); ctx.fill();
+
+  }
+  ctx.restore();
+  if (zoomK < 0.5) tag("your budget, spread across the whole city", 1 - zoomK * 2);
+}
+function tag(text, alpha) {
+  ctx.save(); ctx.globalAlpha = alpha; ctx.font = `600 30px ${UI_FONT}`;
+  const w = ctx.measureText(text).width + 40;
+  rrect(W / 2 - w / 2, 250, w, 56, 28, "rgba(255,255,255,0.14)");
+  ctx.fillStyle = "#fff"; ctx.textAlign = "center"; ctx.fillText(text, W / 2, 288); ctx.restore();
+}
+
+// ---------- UI helpers ----------
+function rrect(x, y, w, h, r, fill, stroke) {
+  ctx.beginPath(); ctx.roundRect(x, y, w, h, r);
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 2; ctx.stroke(); }
+}
+function txt(s, x, y, size, weight, color, align) {
+  if ("letterSpacing" in ctx) ctx.letterSpacing = "0px";
+  ctx.font = `${weight} ${size}px ${UI_FONT}`; ctx.fillStyle = color; ctx.textAlign = align || "left"; ctx.fillText(s, x, y);
+}
+function check(x, y, s, color) {
+  ctx.save(); ctx.strokeStyle = color; ctx.lineWidth = s * 0.16; ctx.lineCap = "round"; ctx.lineJoin = "round";
+  ctx.beginPath(); ctx.moveTo(x - s * 0.3, y); ctx.lineTo(x - s * 0.05, y + s * 0.25); ctx.lineTo(x + s * 0.35, y - s * 0.25); ctx.stroke(); ctx.restore();
+}
+
+// Evidence card: qualitative until a verified client number exists.
+function drawDataCard(t) {
+  const k = ease(seg(t, 7.6, 8.2)) * (1 - ease(seg(t, 12.6, 13.0)));
+  if (k <= 0) return;
+  ctx.save(); ctx.globalAlpha = k; ctx.translate(0, 30 * (1 - k));
+  const x = 90, y = 250, w = 900, h = 420;
+  rrect(x, y, w, h, 36, "rgba(23,21,31,0.94)");
+  txt("How one tox patient spreads", x + 50, y + 82, 42, 800, "#fff");
+  const rows = [["her coworkers notice", 8.6], ["her group chat asks", 9.6], ["her neighbors book", 10.6]];
+  rows.forEach(([label, at], i) => {
+    const r = outBack(seg(t, at, at + 0.4));
+    if (r <= 0) return;
+    const ry = y + 150 + i * 88;
+    ctx.save(); ctx.globalAlpha = clamp(r, 0, 1);
+    ctx.fillStyle = C.purple; ctx.beginPath(); ctx.arc(x + 76, ry + 6, 20 * r, 0, Math.PI * 2); ctx.fill();
+    txt(String(i + 1), x + 76, ry + 17, 28, 800, "#fff", "center");
+    txt(label, x + 120, ry + 18, 40, 600, "#fff");
+    ctx.restore();
+  });
+  ctx.restore();
+}
+
+// Product interface demo: a generic ad-tool mockup (not a real screen).
+function drawUI(t) {
+  ctx.fillStyle = C.uiBg; ctx.fillRect(0, 0, W, H);
+  const x = 70, w = W - 140;
+  rrect(x, 230, w, 96, 28, C.ui, C.uiLine);
+  txt("Ads", x + 40, 292, 38, 800, C.ink);
+  txt("mockup", x + w - 36, 290, 20, 500, "#b3adc0", "right");
+
+  if (t < 23.0) {
+    // 1. ad list, duplicate the best performer
+    const a = outBack(seg(t, 20.1, 20.6));
+    ctx.save(); ctx.globalAlpha = clamp(a, 0, 1); ctx.translate(0, 40 * (1 - a));
+    const rows = [["New patient tox offer", "best performer", true], ["Lip filler consult", "", false], ["Facial membership", "", false]];
+    rows.forEach(([name, badge, best], i) => {
+      const y = 360 + i * 150;
+      rrect(x, y, w, 130, 26, C.ui, best ? C.purple : C.uiLine);
+      txt(name, x + 36, y + 60, 38, 800, C.ink);
+      if (badge) { rrect(x + 36, y + 76, 230, 38, 19, "#f3edff"); txt(badge, x + 151, y + 103, 24, 700, C.purple, "center"); }
+      if (best) {
+        const pressed = t >= 21.6 && t < 21.8 ? 0.94 : 1;
+        ctx.save(); ctx.translate(x + w - 140, y + 65); ctx.scale(pressed, pressed);
+        rrect(-110, -34, 220, 68, 34, t >= 21.7 ? C.ink : C.purple);
+        txt(t >= 21.7 ? "Duplicated" : "Duplicate", 0, 11, 30, 800, "#fff", "center");
+        ctx.restore();
+      }
+    });
+    if (t >= 21.8) {
+      const d = outBack(seg(t, 21.8, 22.3));
+      const y = 810;
+      ctx.save(); ctx.globalAlpha = clamp(d, 0, 1);
+      rrect(x, y, w, 130, 26, C.ui, C.pink);
+      txt("New patient tox offer (copy)", x + 36, y + 60, 38, 800, C.ink);
+      txt("Location: whole metro", x + 36, y + 104, 28, 500, C.uiMuted);
+      ctx.restore();
+    }
+    ctx.restore();
+  } else {
+    // 2. location editor: pin on the spa, radius slider drags down to 1 mile
+    const a = ease(seg(t, 23.0, 23.4));
+    ctx.save(); ctx.globalAlpha = a;
+    rrect(x, 360, w, 120, 26, C.ui, C.uiLine);
+    txt("Location", x + 36, 412, 28, 600, C.uiMuted);
+    txt("Your med spa address", x + 36, 456, 36, 800, C.ink);
+    // mini map
+    const my = 510, mh = 440;
+    ctx.save(); ctx.beginPath(); ctx.roundRect(x, my, w, mh, 26); ctx.clip();
+    ctx.fillStyle = "#e9f2e6"; ctx.fillRect(x, my, w, mh);
+    ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 10;
+    for (let i = 1; i < 8; i++) { ctx.beginPath(); ctx.moveTo(x, my + i * 70); ctx.lineTo(x + w, my + i * 70 + 30); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x + i * 120, my); ctx.lineTo(x + i * 120 - 40, my + mh); ctx.stroke(); }
+    const miles = lerp(10, 1, ease(seg(t, 24.0, 26.6)));
+    const r = 22 * miles + 18;
+    const cx = x + w / 2, cy = my + mh / 2;
+    ctx.fillStyle = "rgba(139,92,246,0.18)"; ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = C.purple; ctx.lineWidth = 5; ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = C.pink; ctx.beginPath(); ctx.arc(cx, cy - 22, 22, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(cx - 16, cy - 10); ctx.lineTo(cx + 16, cy - 10); ctx.lineTo(cx, cy + 14); ctx.fill();
+    ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(cx, cy - 22, 8, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+    // slider
+    const sy = 990;
+    rrect(x, sy, w, 150, 26, C.ui, C.uiLine);
+    txt("Radius", x + 36, sy + 56, 30, 600, C.uiMuted);
+    txt(`${miles < 1.05 ? 1 : miles.toFixed(0)} mi`, x + w - 36, sy + 58, 40, 800, C.ink, "right");
+    const tx0 = x + 36, tx1 = x + w - 36, ty = sy + 105, kx = lerp(tx0, tx1, (miles - 1) / 9);
+    rrect(tx0, ty - 6, tx1 - tx0, 12, 6, "#e7e3f0");
+    rrect(tx0, ty - 6, kx - tx0, 12, 6, C.purple);
+    ctx.fillStyle = "#fff"; ctx.strokeStyle = C.purple; ctx.lineWidth = 5;
+    ctx.beginPath(); ctx.arc(kx, ty, 22, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    // "minimum" chip
+    const c = outBack(seg(t, 26.6, 27.1));
+    if (c > 0) {
+      ctx.save(); ctx.translate(x + w / 2, sy - 50); ctx.scale(c, c);
+      rrect(-250, -36, 500, 72, 36, C.ink); txt("1 mile is the minimum", 0, 12, 32, 700, "#fff", "center");
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+}
+
+// Ad preview (no people, no before/after, no brand names)
+function drawAdPreview(t) {
+  ctx.fillStyle = C.uiBg; ctx.fillRect(0, 0, W, H);
+  const k = outBack(seg(t, 30.0, 30.6));
+  const x = 120, w = W - 240, y = 250;
+  ctx.save(); ctx.globalAlpha = clamp(k, 0, 1); ctx.translate(0, 50 * (1 - k));
+  rrect(x, y, w, 860, 32, C.ui, C.uiLine);
+  ctx.fillStyle = C.pink; ctx.beginPath(); ctx.arc(x + 64, y + 64, 30, 0, Math.PI * 2); ctx.fill();
+  txt("Your Med Spa", x + 112, y + 58, 32, 800, C.ink);
+  txt("Sponsored", x + 112, y + 96, 26, 500, C.uiMuted);
+  const g = ctx.createLinearGradient(x, y + 130, x + w, y + 620);
+  g.addColorStop(0, "#ffd6ea"); g.addColorStop(1, "#d9ccff");
+  ctx.fillStyle = g; ctx.fillRect(x, y + 130, w, 480);
+  ctx.textAlign = "center"; ctx.fillStyle = C.ink; ctx.font = "84px Advercase, Georgia, serif";
+  if ("letterSpacing" in ctx) ctx.letterSpacing = "-1px";
+  ctx.fillText("new patient", x + w / 2, y + 340); ctx.fillText("tox special", x + w / 2, y + 430);
+  txt("[your offer here]", x + w / 2, y + 520, 32, 600, C.uiMuted, "center");
+  txt("Book your first visit", x + 40, y + 690, 36, 800, C.ink);
+  txt("New patients only · limited spots", x + 40, y + 738, 28, 500, C.uiMuted);
+  rrect(x + 40, y + 770, w - 80, 64, 32, C.purple);
+  txt("Book now", x + w / 2, y + 812, 32, 800, "#fff", "center");
+  ctx.restore();
+}
+
+// ---------- Text layers ----------
+const CAPTIONS = [
+  [0.4, 3.0, "one tox patient"],
+  [3.0, 6.0, "sells the next one"],
+  [6.4, 9.6, "her whole office clocks it"],
+  [9.6, 13.0, "within weeks"],
+  [13.2, 16.6, "most spas chase the whole city"],
+  [16.6, 20.0, "her circle lives close by"],
+  [20.2, 23.0, "duplicate your best ad"],
+  [23.0, 27.8, "set the radius to 1 mile"],
+  [28.0, 30.0, "her office. her gym. her street."],
+  [30.0, 34.0, "same ad. tiny radius."],
+];
+function caption(t) {
+  for (const [a, b, s] of CAPTIONS) {
+    if (t < a || t > b) continue;
+    const k = outBack(seg(t, a, a + 0.25)) * (1 - seg(t, b - 0.12, b));
+    ctx.save(); ctx.globalAlpha = clamp(k, 0, 1);
+    ctx.translate(W / 2, 1238); ctx.scale(0.85 + 0.15 * clamp(k, 0, 1.1), 0.85 + 0.15 * clamp(k, 0, 1.1));
+    ctx.font = `800 58px ${UI_FONT}`; ctx.textAlign = "center"; ctx.lineJoin = "round";
+    if ("letterSpacing" in ctx) ctx.letterSpacing = "2px";
+    ctx.lineWidth = 7; ctx.strokeStyle = "#000"; ctx.strokeText(s, 0, 0);
+    ctx.fillStyle = "#fff"; ctx.fillText(s, 0, 0);
+    ctx.restore();
+  }
+}
+function sticker(t) {
+  const k = outBack(seg(t, 0.2, 0.8));
+  ctx.save(); ctx.translate(W / 2, 1390); ctx.rotate(-0.025); ctx.scale(k, k);
+  ctx.shadowColor = "rgba(0,0,0,0.25)"; ctx.shadowBlur = 24; ctx.shadowOffsetY = 8;
+  rrect(-440, -110, 880, 220, 34, "#ffffff");
+  ctx.shadowColor = "transparent";
+  ctx.fillStyle = C.ink; ctx.textAlign = "center"; ctx.font = "66px Advercase, Georgia, serif";
+  if ("letterSpacing" in ctx) ctx.letterSpacing = "-1px";
+  ctx.fillText("ridiculously easy way to get", 0, -14);
+  ctx.fillText("new patients for your med spa", 0, 62);
+  ctx.restore();
+}
+function ctaCard(t) {
+  const k = outBack(seg(t, 34.4, 35.0));
+  if (k <= 0) return;
+  ctx.save(); ctx.translate(W / 2, 640); ctx.scale(k, k);
+  rrect(-430, -190, 860, 380, 44, "rgba(23,21,31,0.95)");
+  ctx.textAlign = "center";
+  txt("own a med spa? comment", 0, -90, 52, 700, "rgba(255,255,255,0.85)", "center");
+  txt("RADIUS", 0, 60, 150, 900, C.pink, "center");
+  txt("for the exact setup", 0, 140, 40, 600, "rgba(255,255,255,0.7)", "center");
+  ctx.restore();
+}
+
+// ---------- Timeline ----------
+function render(t) {
+  if ("letterSpacing" in ctx) ctx.letterSpacing = "0px";
+  let scene;
+  if (t < 13) scene = "hood";
+  else if (t < 20) scene = "heat";
+  else if (t < 28) scene = "ui";
+  else if (t < 30) scene = "radius";
+  else if (t < 34) scene = "ad";
+  else scene = "end";
+
+  if (scene === "hood") {
+    const k = ease(seg(t, 0, 5.6));
+    const [ax, ay] = [(0.1 - 0.45) * TW / 2, (0.1 + 0.45) * TH / 2 - 0.46 * ZH];
+    cam = { x: lerp(ax, 0, k), y: lerp(ay, 40, k), z: lerp(3.4, 1.05, k) - 0.06 * seg(t, 6, 13) };
+    drawNeighborhood(t, { rings: true });
+    drawDataCard(t);
+  } else if (scene === "heat") {
+    drawHeatmap(t, ease(seg(t, 16.6, 19.6)));
+    const f = seg(t, 19.3, 20.0);
+    if (f > 0) { ctx.save(); ctx.globalAlpha = f; cam = { x: 0, y: 40, z: 1.0 }; drawNeighborhood(t, { rings: true }); ctx.restore(); }
+  } else if (scene === "ui") {
+    drawUI(t);
+  } else if (scene === "radius") {
+    cam = { x: 0, y: 40, z: lerp(1.3, 1.0, ease(seg(t, 28, 30))) };
+    drawNeighborhood(t, { rings: true });
+    const k = ease(seg(t, 28.1, 28.9));
+    // 1-mile circle around the spa (map scale: about 5 lots)
+    const [cx, cy] = iso(0, 0, 0.01);
+    const rx = 5 * TW / 2 * cam.z * 1.41, ry = 5 * TH / 2 * cam.z * 1.41;
+    ctx.save(); ctx.globalAlpha = k * 0.22; ctx.fillStyle = C.purple;
+    ctx.beginPath(); ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+    ctx.save(); ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 12; ctx.setLineDash([26, 18]);
+    ctx.shadowColor = "rgba(139,92,246,0.9)"; ctx.shadowBlur = 18;
+    ctx.beginPath(); ctx.ellipse(cx, cy, rx, ry, 0, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * k);
+    ctx.stroke(); ctx.restore();
+    const lk = seg(t, 28.9, 29.3);
+    if (lk > 0) { ctx.save(); ctx.globalAlpha = lk; rrect(cx + rx * 0.62 - 70, cy - ry * 0.75 - 40, 140, 72, 36, "#ffffff");
+      txt("1 mi", cx + rx * 0.62, cy - ry * 0.75 + 10, 38, 800, C.ink, "center"); ctx.restore(); }
+  } else if (scene === "ad") {
+    drawAdPreview(t);
+  } else {
+    cam = { x: 0, y: 40, z: lerp(1.25, 1.0, ease(seg(t, 34, 38))) };
+    drawNeighborhood(t, { rings: true });
+    ctaCard(t);
+  }
+  caption(t);
+  sticker(t);
+}
+window.render = render;
+window.DURATION = DURATION;
+// Event times for the soundtrack.
+window.EVENTS = {
+  pops: ringLots.map(l => l.ring).concat(SPOTS.map(s => 13.2 + (1 - s[2]) * 1.2)).concat([8.6, 9.6, 10.6]),
+  clicks: [20.1, 21.6, 23.0, 26.6, 30.0],
+  whooshes: [[0.0, 5.0], [12.6, 1.4], [16.4, 3.4], [27.6, 1.0], [29.6, 0.8], [33.8, 1.4]],
+  chimes: [28.9, 34.4],
+  ticks: Array.from({ length: 13 }, (_, i) => 24.0 + i * 0.2),
+  duration: DURATION,
+};
+Promise.all([document.fonts.load("66px Advercase"), document.fonts.load(`800 58px Inter`)])
+  .then(() => { window.ready = true; render(0); });
+</script>
+</body>
+</html>
