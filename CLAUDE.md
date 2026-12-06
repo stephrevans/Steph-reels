@@ -52,7 +52,10 @@ Instagram's bottom UI (about 590 px from the bottom), and no invented stats.
 Give them an original soundtrack timed to the animation (`animations/radius/audio.py`
 reads event times from `record.js ... --events`) and mux it in, so the reel
 isn't silent. Steph can still swap in a trending sound in Instagram.
-Example: `animations/radius/` (one patient sells the next -> 1-mile radius ads).
+Example: `animations/radius4/` (current best: Cam AI script, every beat timed to the
+voiceover via `voiceover.py` -> `timing.js`; one calm palette, one idea per beat,
+Advercase beat text instead of word captions). Cam AI (Cam_s_AI connector) and
+Jeremy AI can review concepts and scripts.
 
 Voiceover: Steph's own recorded voice is best. For an AI voice draft, see
 `animations/radius3d/voiceover.py` (free Kokoro voice `af_heart`, captions timed
