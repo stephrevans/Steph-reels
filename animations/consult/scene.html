@@ -1,0 +1,391 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  @font-face { font-family: "Advercase"; src: url("../../fonts/Advercase-Font-Demo-Regular.otf"); }
+  html, body { margin: 0; background: #cfe7d8; }
+  canvas { display: block; }
+</style>
+</head>
+<body>
+<canvas id="c" width="1080" height="1920"></canvas>
+<script>
+// Animated reel: new consult inquiry -> callback task -> setter books it.
+// Structure follows the reference: visual hook -> evidence -> zoom into one
+// example -> show the action (UI demo) -> comment CTA.
+// All numbers are placeholders or labeled sample data.
+const W = 1080, H = 1920, DURATION = 38;
+const ctx = document.getElementById("c").getContext("2d");
+const UI_FONT = "Inter, 'Helvetica Neue', Arial, sans-serif";
+
+const C = {
+  sky: "#cfe7d8", grass: "#a9d8a0", grass2: "#9fd197", road: "#e9e6ef", roadLine: "#ffffff",
+  pink: "#ff3d9a", purple: "#8b5cf6", purpleGlow: "139,92,246", ink: "#16131d",
+  card: "#17151f", cardText: "#ffffff", ui: "#ffffff", uiBg: "#f6f4fb", uiLine: "#e7e3f0",
+  uiMuted: "#6f6a7d", green: "#16a34a",
+};
+const HOUSE_COLORS = [["#fff4e6", "#f3dcc0", "#e57a5a"], ["#eaf3ff", "#cfe0f6", "#5b7bd5"],
+  ["#fff0f5", "#f4d3e0", "#c75b8a"], ["#f2fff0", "#d3ecd0", "#4f9a6b"], ["#fffbe8", "#f1e5b8", "#d39b3b"]];
+
+let seed = 11;
+function rnd() { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; }
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const ease = x => { x = clamp(x, 0, 1); return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2; };
+const outBack = x => { x = clamp(x, 0, 1); const c = 1.7; return 1 + (c + 1) * Math.pow(x - 1, 3) + c * Math.pow(x - 1, 2); };
+const seg = (t, a, b) => clamp((t - a) / (b - a), 0, 1);
+const lerp = (a, b, k) => a + (b - a) * k;
+
+// ---------- Neighborhood (isometric) ----------
+const N = 9;                       // lots from -N..N
+const isRoad = v => ((v % 4) + 4) % 4 === 2;
+const lots = [];
+for (let x = -N; x <= N; x++) for (let y = -N; y <= N; y++) {
+  if (isRoad(x) || isRoad(y)) continue;
+  const lot = { x, y, kind: "house", col: HOUSE_COLORS[Math.floor(rnd() * HOUSE_COLORS.length)],
+    h: 0.38 + rnd() * 0.2, tree: rnd() < 0.35, ring: null };
+  if (x === 0 && y === 0) lot.kind = "spa";
+  lots.push(lot);
+}
+const SARAH = lots.find(l => l.x === 3 && l.y === -3);
+// Purple rings: inquiries from nearby homes, closer first.
+const ringLots = lots.filter(l => l.kind === "house" && Math.hypot(l.x, l.y) < 6.5 && rnd() < 0.42);
+ringLots.forEach(l => { l.ring = 6.6 + Math.hypot(l.x, l.y) * 0.55 + rnd() * 0.5; });
+if (!ringLots.includes(SARAH)) { SARAH.ring = 7.4; ringLots.push(SARAH); }
+
+const TW = 120, TH = 60, ZH = 64;
+let cam = { x: 0, y: 0, z: 1 };
+function iso(x, y, z) {
+  const sx = (x - y) * TW / 2, sy = (x + y) * TH / 2 - z * ZH;
+  return [W / 2 + (sx - cam.x) * cam.z, H * 0.42 + (sy - cam.y) * cam.z];
+}
+function poly(pts, fill) {
+  ctx.beginPath(); pts.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.closePath();
+  ctx.fillStyle = fill; ctx.fill();
+}
+function box(x0, y0, x1, y1, z0, z1, top, left, right) {
+  poly([iso(x1, y0, z0), iso(x1, y1, z0), iso(x1, y1, z1), iso(x1, y0, z1)], right);
+  poly([iso(x0, y1, z0), iso(x1, y1, z0), iso(x1, y1, z1), iso(x0, y1, z1)], left);
+  if (top) poly([iso(x0, y0, z1), iso(x1, y0, z1), iso(x1, y1, z1), iso(x0, y1, z1)], top);
+}
+function groundEllipse(x, y, r, stroke, width, alpha) {
+  const [cx, cy] = iso(x, y, 0.01);
+  ctx.save(); ctx.globalAlpha = alpha; ctx.strokeStyle = stroke; ctx.lineWidth = width;
+  ctx.beginPath(); ctx.ellipse(cx, cy, r * TW / 2 * cam.z * 1.41, r * TH / 2 * cam.z * 1.41, 0, 0, Math.PI * 2);
+  ctx.stroke(); ctx.restore();
+}
+
+function drawNeighborhood(t, opts) {
+  ctx.fillStyle = C.grass; ctx.fillRect(0, 0, W, H);
+  // ground tiles
+  for (let x = -N - 2; x <= N + 2; x++) for (let y = -N - 2; y <= N + 2; y++) {
+    const road = isRoad(x) || isRoad(y);
+    const fill = road ? C.road : ((x + y) % 2 ? C.grass : C.grass2);
+    poly([iso(x - 0.5, y - 0.5, 0), iso(x + 0.5, y - 0.5, 0), iso(x + 0.5, y + 0.5, 0), iso(x - 0.5, y + 0.5, 0)], fill);
+  }
+  // rings under houses
+  for (const l of ringLots) {
+    const k = seg(t, l.ring, l.ring + 0.6);
+    if (k <= 0 || !opts.rings) continue;
+    const pulse = (t - l.ring) % 1.6 / 1.6;
+    groundEllipse(l.x, l.y, 0.55 * outBack(k), C.purple, 6 * cam.z, 0.95);
+    groundEllipse(l.x, l.y, 0.55 + pulse * 0.6, C.purple, 3 * cam.z, 0.6 * (1 - pulse));
+  }
+  if (opts.sarah) {
+    const pulse = (t % 1.2) / 1.2;
+    groundEllipse(SARAH.x, SARAH.y, 0.6, C.pink, 8 * cam.z, 1);
+    groundEllipse(SARAH.x, SARAH.y, 0.6 + pulse * 0.8, C.pink, 4 * cam.z, 1 - pulse);
+  }
+  // buildings, back to front
+  const order = [...lots].sort((a, b) => (a.x + a.y) - (b.x + b.y));
+  for (const l of order) {
+    const { x, y } = l;
+    if (l.kind === "spa") {
+      box(x - 0.42, y - 0.42, x + 0.42, y + 0.42, 0, 0.75, "#ffffff", "#f3eef6", "#e6dfeb");
+      // hot-pink awning on both street faces
+      box(x - 0.42, y + 0.42, x + 0.42, y + 0.5, 0.42, 0.5, C.pink, "#e02a85", "#c71f73");
+      box(x + 0.42, y - 0.42, x + 0.5, y + 0.42, 0.42, 0.5, C.pink, "#e02a85", "#c71f73");
+      const [sx, sy] = iso(x + 0.05, y + 0.42, 0.62);
+      ctx.save(); ctx.fillStyle = C.pink; ctx.font = `700 ${Math.round(22 * cam.z)}px ${UI_FONT}`;
+      ctx.textAlign = "center"; ctx.fillText("MED SPA", sx - 20 * cam.z, sy); ctx.restore();
+      continue;
+    }
+    const [c0, c1, roof] = l.col;
+    const s = 0.3;
+    box(x - s, y - s, x + s, y + s, 0, l.h, null, c0, c1);
+    const apex = iso(x, y, l.h + 0.32);
+    poly([iso(x + s + 0.04, y - s - 0.04, l.h), iso(x + s + 0.04, y + s + 0.04, l.h), apex], roof);
+    poly([iso(x - s - 0.04, y + s + 0.04, l.h), iso(x + s + 0.04, y + s + 0.04, l.h), apex], shade(roof, -18));
+    if (l.tree) {
+      const [tx, ty] = iso(x - 0.38, y + 0.38, 0.32);
+      ctx.fillStyle = "#3f9a5a"; ctx.beginPath(); ctx.arc(tx, ty, 16 * cam.z, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "#57b673"; ctx.beginPath(); ctx.arc(tx - 4 * cam.z, ty - 5 * cam.z, 10 * cam.z, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+}
+function shade(hex, amt) {
+  const n = parseInt(hex.slice(1), 16);
+  const f = v => clamp(v + amt, 0, 255);
+  return `rgb(${f(n >> 16)},${f((n >> 8) & 255)},${f(n & 255)})`;
+}
+
+// ---------- Heatmap (sample data) ----------
+const SPOTS = [[0.50, 0.46, 1.0, "312"], [0.30, 0.30, 0.7, "148"], [0.72, 0.56, 0.8, "207"],
+  [0.38, 0.70, 0.55, "96"], [0.66, 0.28, 0.5, "71"], [0.22, 0.55, 0.45, "54"]];
+function drawHeatmap(t, zoomK) {
+  ctx.fillStyle = "#14121b"; ctx.fillRect(0, 0, W, H);
+  const z = 1 + zoomK * 7, fx = SPOTS[0][0] * W, fy = SPOTS[0][1] * H;
+  ctx.save();
+  ctx.translate(fx, fy); ctx.scale(z, z); ctx.translate(-fx, -fy);
+  // region shape
+  ctx.fillStyle = "#211e2b"; ctx.beginPath();
+  const pts = [[0.12, 0.2], [0.42, 0.14], [0.78, 0.18], [0.9, 0.42], [0.84, 0.74], [0.56, 0.86], [0.24, 0.82], [0.1, 0.55]];
+  pts.forEach(([x, y], i) => i ? ctx.lineTo(x * W, y * H) : ctx.moveTo(x * W, y * H)); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = "#2f2b3c"; ctx.lineWidth = 2 / z;
+  for (let i = 1; i < 12; i++) { ctx.beginPath(); ctx.moveTo(0, i * H / 12); ctx.lineTo(W, i * H / 12); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(i * W / 12, 0); ctx.lineTo(i * W / 12, H); ctx.stroke(); }
+  for (const [x, y, s, label] of SPOTS) {
+    const k = outBack(seg(t, 13.2 + (1 - s) * 1.2, 13.9 + (1 - s) * 1.2));
+    const r = 210 * s * k;
+    const g = ctx.createRadialGradient(x * W, y * H, 0, x * W, y * H, Math.max(1, r));
+    g.addColorStop(0, "rgba(255,61,154,0.95)"); g.addColorStop(0.45, "rgba(139,92,246,0.6)"); g.addColorStop(1, "rgba(139,92,246,0)");
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x * W, y * H, Math.max(1, r), 0, Math.PI * 2); ctx.fill();
+    if (k > 0.5 && zoomK < 0.4) {
+      ctx.fillStyle = "#fff"; ctx.font = `700 ${46 / z}px ${UI_FONT}`; ctx.textAlign = "center";
+      ctx.fillText(label, x * W, y * H + 16 / z);
+    }
+  }
+  ctx.restore();
+  if (zoomK < 0.5) tag("inquiries this month · sample data", 1 - zoomK * 2);
+}
+function tag(text, alpha) {
+  ctx.save(); ctx.globalAlpha = alpha; ctx.font = `600 30px ${UI_FONT}`;
+  const w = ctx.measureText(text).width + 40;
+  rrect(W / 2 - w / 2, 250, w, 56, 28, "rgba(255,255,255,0.14)");
+  ctx.fillStyle = "#fff"; ctx.textAlign = "center"; ctx.fillText(text, W / 2, 288); ctx.restore();
+}
+
+// ---------- UI helpers ----------
+function rrect(x, y, w, h, r, fill, stroke) {
+  ctx.beginPath(); ctx.roundRect(x, y, w, h, r);
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 2; ctx.stroke(); }
+}
+function txt(s, x, y, size, weight, color, align) {
+  if ("letterSpacing" in ctx) ctx.letterSpacing = "0px";
+  ctx.font = `${weight} ${size}px ${UI_FONT}`; ctx.fillStyle = color; ctx.textAlign = align || "left"; ctx.fillText(s, x, y);
+}
+function check(x, y, s, color) {
+  ctx.save(); ctx.strokeStyle = color; ctx.lineWidth = s * 0.16; ctx.lineCap = "round"; ctx.lineJoin = "round";
+  ctx.beginPath(); ctx.moveTo(x - s * 0.3, y); ctx.lineTo(x - s * 0.05, y + s * 0.25); ctx.lineTo(x + s * 0.35, y - s * 0.25); ctx.stroke(); ctx.restore();
+}
+
+// Evidence card (placeholders until a verified client number exists)
+function drawDataCard(t) {
+  const k = ease(seg(t, 8.2, 8.8)) * (1 - ease(seg(t, 12.6, 13.0)));
+  if (k <= 0) return;
+  ctx.save(); ctx.globalAlpha = k; ctx.translate(0, 30 * (1 - k));
+  const x = 90, y = 250, w = 900, h = 400;
+  rrect(x, y, w, h, 36, "rgba(23,21,31,0.94)");
+  txt("Booked consults per 100 inquiries", x + 50, y + 80, 40, 700, "#fff");
+  const bars = [["Called back next day", "[X]", 0.38, "#4b4560"], ["Called back in 5 min", "[Y]", 0.86, C.purple]];
+  bars.forEach(([label, val, frac, col], i) => {
+    const by = y + 140 + i * 110, grow = ease(seg(t, 9.0 + i * 0.4, 9.9 + i * 0.4));
+    txt(label, x + 50, by + 10, 30, 500, "rgba(255,255,255,0.75)");
+    rrect(x + 50, by + 28, (w - 260) * frac * grow, 42, 21, col);
+    txt(val, x + 50 + (w - 260) * frac * grow + 24, by + 62, 40, 800, "#fff");
+  });
+  txt("placeholder: add a verified client number", x + 50, y + h - 34, 26, 500, "rgba(255,255,255,0.5)");
+  ctx.restore();
+}
+
+// Product interface demo (mock data)
+function drawUI(t) {
+  ctx.fillStyle = C.uiBg; ctx.fillRect(0, 0, W, H);
+  const x = 70, w = W - 140;
+  // app bar
+  rrect(x, 230, w, 96, 28, C.ui, C.uiLine);
+  txt("Consult desk", x + 40, 292, 38, 800, C.ink);
+  rrect(x + w - 250, 254, 210, 48, 24, "#efe9ff");
+  txt("sample data", x + w - 145, 287, 26, 600, C.purple, "center");
+
+  // 1. new inquiry card
+  const a = outBack(seg(t, 20.2, 20.8));
+  if (a > 0) {
+    ctx.save(); ctx.translate(0, 60 * (1 - a)); ctx.globalAlpha = clamp(a, 0, 1);
+    const y = 360;
+    rrect(x, y, w, 230, 28, C.ui, C.uiLine);
+    rrect(x + 36, y + 36, 150, 44, 22, "#ffe3f1"); txt("NEW", x + 111, y + 68, 26, 800, C.pink, "center");
+    txt("0:42 ago · Instagram ad", x + 206, y + 68, 28, 500, C.uiMuted);
+    txt("Sarah M.", x + 36, y + 140, 52, 800, C.ink);
+    txt("Lip filler consult · 0.8 mi away", x + 36, y + 192, 32, 500, C.uiMuted);
+    ctx.restore();
+  }
+  // 2. callback task with countdown
+  const b = outBack(seg(t, 22.8, 23.4));
+  if (b > 0) {
+    ctx.save(); ctx.translate(0, 60 * (1 - b)); ctx.globalAlpha = clamp(b, 0, 1);
+    const y = 620, booked = t >= 30.6;
+    rrect(x, y, w, 250, 28, C.ui, booked ? "#bfe8cb" : C.purple);
+    txt("Task", x + 36, y + 64, 28, 600, C.uiMuted);
+    txt(booked ? "Called back" : "Call Sarah back now", x + 36, y + 120, 44, 800, C.ink);
+    txt("Assigned to Jess (setter)", x + 36, y + 170, 30, 500, C.uiMuted);
+    const left = Math.max(0, 300 - (t - 22.8) * 9);
+    const mm = Math.floor(left / 60), ss = String(Math.floor(left % 60)).padStart(2, "0");
+    rrect(x + w - 236, y + 40, 200, 64, 32, booked ? "#e8f7ed" : "#f3edff");
+    txt(booked ? "done" : `${mm}:${ss}`, x + w - 136, y + 84, 34, 800, booked ? C.green : C.purple, "center");
+    // call button / status
+    const calling = t >= 27.6 && t < 30.6;
+    const label = booked ? "Consult booked" : calling ? (t < 28.6 ? "Calling Sarah..." : "Connected · 1:12") : "Call";
+    const press = t >= 27.4 && t < 27.6 ? 0.96 : 1;
+    ctx.save(); ctx.translate(x + w / 2, y + 222); ctx.scale(press, press);
+    rrect(-(w - 72) / 2, -38, w - 72, 0, 0, null);
+    ctx.restore();
+    rrect(x + 36, y + 190, w - 72, 0, 0);
+    ctx.restore();
+    // button below card
+    ctx.save(); ctx.globalAlpha = clamp(b, 0, 1);
+    const bx = x, by = 890, bw = w, bh = 96;
+    rrect(bx, by, bw, bh, 48, booked ? C.green : calling ? C.ink : C.purple);
+    txt(label, bx + bw / 2, by + 62, 38, 800, "#fff", "center");
+    ctx.restore();
+  }
+  // 3. calendar slot picker during the call
+  const c = ease(seg(t, 28.8, 29.3));
+  if (c > 0) {
+    ctx.save(); ctx.globalAlpha = c;
+    const y = 1010;
+    rrect(x, y, w, 190, 28, C.ui, C.uiLine);
+    txt("Thu, consult slots", x + 36, y + 56, 30, 700, C.ink);
+    const slots = ["11:00 AM", "2:30 PM", "4:15 PM"];
+    const pick = t >= 29.9;
+    slots.forEach((s, i) => {
+      const sx = x + 36 + i * ((w - 72) / 3), sw = (w - 72) / 3 - 18, on = pick && i === 1;
+      rrect(sx, y + 86, sw, 74, 22, on ? C.purple : "#f3f1f8", on ? null : C.uiLine);
+      txt(s, sx + sw / 2, y + 134, 30, 700, on ? "#fff" : C.ink, "center");
+    });
+    ctx.restore();
+  }
+  // 4. booked confirmation
+  const d = outBack(seg(t, 30.6, 31.2));
+  if (d > 0) {
+    ctx.save(); ctx.globalAlpha = clamp(d, 0, 1); ctx.translate(0, 40 * (1 - d));
+    const y = 1010;
+    rrect(x, y, w, 190, 28, "#ffffff", "#bfe8cb");
+    ctx.fillStyle = "#e8f7ed"; ctx.beginPath(); ctx.arc(x + 80, y + 95, 44, 0, Math.PI * 2); ctx.fill();
+    check(x + 80, y + 95, 50, C.green);
+    txt("Consult booked", x + 150, y + 82, 42, 800, C.ink);
+    txt("Thu 2:30 PM · confirmation text sent", x + 150, y + 132, 30, 500, C.uiMuted);
+    ctx.restore();
+  }
+}
+
+// ---------- Text layers ----------
+const CAPTIONS = [
+  [0.4, 3.0, "a new consult request comes in"],
+  [3.0, 6.0, "and the clock starts"],
+  [6.4, 9.6, "every ring is someone who asked"],
+  [9.6, 13.0, "speed decides who books them"],
+  [13.2, 16.6, "inquiries come in all day"],
+  [16.6, 20.0, "but each one is one person"],
+  [20.2, 22.8, "new inquiry"],
+  [22.8, 27.4, "callback task fires instantly"],
+  [27.6, 30.6, "setter calls and books"],
+  [30.6, 34.0, "consult on the calendar"],
+];
+function caption(t) {
+  for (const [a, b, s] of CAPTIONS) {
+    if (t < a || t > b) continue;
+    const k = outBack(seg(t, a, a + 0.25)) * (1 - seg(t, b - 0.12, b));
+    ctx.save(); ctx.globalAlpha = clamp(k, 0, 1);
+    ctx.translate(W / 2, 1238); ctx.scale(0.85 + 0.15 * clamp(k, 0, 1.1), 0.85 + 0.15 * clamp(k, 0, 1.1));
+    ctx.font = `800 58px ${UI_FONT}`; ctx.textAlign = "center"; ctx.lineJoin = "round";
+    if ("letterSpacing" in ctx) ctx.letterSpacing = "1px";
+    ctx.lineWidth = 10; ctx.strokeStyle = "#000"; ctx.strokeText(s, 0, 0);
+    ctx.fillStyle = "#fff"; ctx.fillText(s, 0, 0);
+    ctx.restore();
+  }
+}
+function sticker(t) {
+  const k = outBack(seg(t, 0.2, 0.8));
+  ctx.save(); ctx.translate(W / 2, 1390); ctx.rotate(-0.025); ctx.scale(k, k);
+  ctx.shadowColor = "rgba(0,0,0,0.25)"; ctx.shadowBlur = 24; ctx.shadowOffsetY = 8;
+  rrect(-440, -110, 880, 220, 34, "#ffffff");
+  ctx.shadowColor = "transparent";
+  ctx.fillStyle = C.ink; ctx.textAlign = "center"; ctx.font = "66px Advercase, Georgia, serif";
+  if ("letterSpacing" in ctx) ctx.letterSpacing = "-1px";
+  ctx.fillText("ridiculously easy way to get", 0, -14);
+  ctx.fillText("new patients for your med spa", 0, 62);
+  ctx.restore();
+}
+function ctaCard(t) {
+  const k = outBack(seg(t, 34.4, 35.0));
+  if (k <= 0) return;
+  ctx.save(); ctx.translate(W / 2, 640); ctx.scale(k, k);
+  rrect(-430, -190, 860, 380, 44, "rgba(23,21,31,0.95)");
+  ctx.textAlign = "center";
+  txt("want this setup?", 0, -80, 52, 600, "rgba(255,255,255,0.8)", "center");
+  txt("comment", 0, 10, 64, 800, "#fff", "center");
+  txt("CONSULT", 0, 110, 104, 900, C.pink, "center");
+  ctx.restore();
+}
+
+// ---------- Timeline ----------
+function render(t) {
+  if ("letterSpacing" in ctx) ctx.letterSpacing = "0px";
+  let scene;
+  if (t < 13) scene = "hood";
+  else if (t < 20) scene = "heat";
+  else if (t < 34) scene = (t >= 25.2 && t < 27.4) ? "sarah" : "ui";
+  else scene = "end";
+
+  if (scene === "hood") {
+    // Open close on the pink awning, pull back over the street.
+    const k = ease(seg(t, 0, 5.6));
+    const [ax, ay] = [(0.1 - 0.45) * TW / 2, (0.1 + 0.45) * TH / 2 - 0.46 * ZH];
+    cam = { x: lerp(ax, 0, k), y: lerp(ay, 40, k), z: lerp(3.4, 1.05, k) - 0.06 * seg(t, 6, 13) };
+    drawNeighborhood(t, { rings: true });
+    drawDataCard(t);
+  } else if (scene === "heat") {
+    drawHeatmap(t, ease(seg(t, 16.6, 19.6)));
+    const f = seg(t, 19.3, 20.0);  // fade into the neighborhood
+    if (f > 0) { ctx.save(); ctx.globalAlpha = f; cam = { x: 0, y: 40, z: 1.0 }; drawNeighborhood(t, { rings: true }); ctx.restore(); }
+  } else if (scene === "sarah") {
+    const k = ease(seg(t, 25.2, 26.4));
+    const sx = (SARAH.x - SARAH.y) * TW / 2, sy = (SARAH.x + SARAH.y) * TH / 2;
+    cam = { x: lerp(0, sx, k), y: lerp(40, sy, k), z: lerp(1.0, 2.2, k) };
+    drawNeighborhood(t, { rings: true, sarah: true });
+    const lk = seg(t, 25.8, 26.2);
+    if (lk > 0) {
+      const [px, py] = iso(SARAH.x, SARAH.y, 1.1);
+      ctx.save(); ctx.globalAlpha = lk;
+      rrect(px - 170, py - 120, 340, 96, 48, "#ffffff");
+      txt("Sarah M. · 0.8 mi", px, py - 58, 34, 800, C.ink, "center");
+      ctx.restore();
+    }
+  } else if (scene === "ui") {
+    drawUI(t);
+  } else {
+    cam = { x: 0, y: 40, z: lerp(1.25, 1.0, ease(seg(t, 34, 38))) };
+    drawNeighborhood(t, { rings: true });
+    ctaCard(t);
+  }
+  caption(t);
+  sticker(t);
+}
+window.render = render;
+window.DURATION = DURATION;
+// Event times for the soundtrack.
+window.EVENTS = {
+  pops: ringLots.map(l => l.ring).concat(SPOTS.map((s, i) => 13.2 + (1 - s[2]) * 1.2)),
+  clicks: [20.2, 22.8, 27.4, 29.9, 30.6],
+  whooshes: [[0.0, 5.0], [12.6, 1.4], [16.4, 3.4], [24.9, 1.4], [27.2, 0.8], [33.8, 1.4]],
+  chimes: [30.6, 34.4],
+  ticks: Array.from({ length: Math.floor((27.4 - 22.8) / 1) }, (_, i) => 22.8 + i),
+  duration: DURATION,
+};
+Promise.all([document.fonts.load("66px Advercase"), document.fonts.load(`800 58px Inter`)])
+  .then(() => { window.ready = true; render(0); });
+</script>
+</body>
+</html>
