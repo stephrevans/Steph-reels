@@ -49,5 +49,7 @@ with `window.render(t)`, and `node animations/record.js <scene.html> out.mp4 30`
 renders it (add `--stills 2,9,15` to preview single frames first). Keep the
 Advercase headline at the top the whole time, beat text in Advercase above
 Instagram's bottom UI (about 590 px from the bottom), and no invented stats.
-These have no audio; Steph adds a trending sound in Instagram.
+Give them an original soundtrack timed to the animation (`animations/radius/audio.py`
+reads event times from `record.js ... --events`) and mux it in, so the reel
+isn't silent. Steph can still swap in a trending sound in Instagram.
 Example: `animations/radius/` (one patient sells the next -> 1-mile radius ads).

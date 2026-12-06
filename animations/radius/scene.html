@@ -284,6 +284,8 @@ function render(t) {
   }
 }
 window.render = render;
+// Event times for the soundtrack (audio.py).
+window.EVENTS = { patients: infected.map(h => h.t), ads: ads.map(a => a.t) };
 window.DURATION = DURATION;
 document.fonts.load('74px Advercase').then(() => { window.ready = true; render(0); });
 </script>
