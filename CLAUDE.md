@@ -40,3 +40,14 @@ Run:
     python3 reel.py <raw.MOV> out/reel.mp4 --headline "..." --drop <ranges>
 
 Use `--headline ""` for a version with no headline.
+
+## Animated reels (no talking)
+
+For data-story reels like @joebrunner.ai's, build an animation instead of
+editing footage: `animations/<name>/scene.html` draws each frame on a canvas
+with `window.render(t)`, and `node animations/record.js <scene.html> out.mp4 30`
+renders it (add `--stills 2,9,15` to preview single frames first). Keep the
+Advercase headline at the top the whole time, beat text in Advercase above
+Instagram's bottom UI (about 590 px from the bottom), and no invented stats.
+These have no audio; Steph adds a trending sound in Instagram.
+Example: `animations/radius/` (one patient sells the next -> 1-mile radius ads).
