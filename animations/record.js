@@ -1,5 +1,6 @@
 // Render an animation page (scene.html with window.render(t)) to an MP4.
 // Usage: node animations/record.js animations/radius/scene.html out.mp4 [fps] [--stills t1,t2]
+//        node animations/record.js scene.html events.json 30 --events
 const { chromium } = require("playwright");
 const { spawn } = require("child_process");
 const path = require("path");
@@ -11,6 +12,12 @@ const path = require("path");
   const page = await browser.newPage({ viewport: { width: 1080, height: 1920 } });
   await page.goto("file://" + path.resolve(scene));
   await page.waitForFunction(() => window.ready === true);
+
+  if (flag === "--events") {  // dump event times for the soundtrack
+    require("fs").writeFileSync(out, JSON.stringify(await page.evaluate(() => window.EVENTS)));
+    await browser.close();
+    return;
+  }
 
   if (flag === "--stills") {  // quick previews of single frames
     for (const t of stillsArg.split(",").map(Number)) {
