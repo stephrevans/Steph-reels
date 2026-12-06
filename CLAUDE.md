@@ -53,3 +53,7 @@ Give them an original soundtrack timed to the animation (`animations/radius/audi
 reads event times from `record.js ... --events`) and mux it in, so the reel
 isn't silent. Steph can still swap in a trending sound in Instagram.
 Example: `animations/radius/` (one patient sells the next -> 1-mile radius ads).
+
+Voiceover: Steph's own recorded voice is best. For an AI voice draft, see
+`animations/radius3d/voiceover.py` (free Kokoro voice `af_heart`, captions timed
+to the narration). Mix the music at about 35% under the voice.
